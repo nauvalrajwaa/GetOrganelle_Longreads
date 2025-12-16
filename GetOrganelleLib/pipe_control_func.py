@@ -305,6 +305,14 @@ def execute_blast(query, blast_db, output, threads, outfmt=6,
 
 def build_bowtie2_db(seed_file, seed_index_base, which_bowtie2, target_echo_name="", overwrite=False, random_seed=12345,
                      silent=False, log_handler=None, verbose_log=False):
+    # normalize which_bowtie2: accept either a directory containing bowtie2 binaries
+    # or the full path to a bowtie2 executable. If a full executable path is
+    # provided, use its directory for locating companion binaries (e.g. bowtie2-build).
+    if which_bowtie2 and os.path.isfile(which_bowtie2) and os.access(which_bowtie2, os.X_OK):
+        which_bowtie2_dir = os.path.dirname(which_bowtie2)
+    else:
+        which_bowtie2_dir = which_bowtie2
+
     if not overwrite and (sum([os.path.exists(seed_index_base + postfix)
                                for postfix in
                                (".1.bt2l", ".2.bt2l", ".3.bt2l", ".4.bt2l", ".rev.1.bt2l", ".rev.2.bt2l")]) == 6 or
@@ -324,8 +332,8 @@ def build_bowtie2_db(seed_file, seed_index_base, which_bowtie2, target_echo_name
                 log_handler.info("Making " + target_echo_name + " - bowtie2 index ...")
             else:
                 sys.stdout.write("Making " + target_echo_name + " - bowtie2 index ...\n")
-        this_command = os.path.join(which_bowtie2, "bowtie2-build") + " --seed " + str(random_seed) + \
-                       " --large-index " + seed_file + " " + seed_index_base
+        this_command = os.path.join(which_bowtie2_dir or "", "bowtie2-build") + " --seed " + str(random_seed) + \
+                   " --large-index " + seed_file + " " + seed_index_base
         building = subprocess.Popen(this_command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
         if not silent and verbose_log:
             if log_handler:
@@ -363,7 +371,7 @@ def build_bowtie2_db(seed_file, seed_index_base, which_bowtie2, target_echo_name
 
 def map_with_bowtie2(seed_file, original_fq_files, bowtie_out, resume, threads, random_seed, log_handler,
                      target_echo_name="", generate_fq=True, silent=False, verbose_log=False, which_bowtie2="",
-                     bowtie2_mode="", bowtie2_other_options="", fq_1=None, fq_2=None, assembler=None):
+                     bowtie2_mode="", bowtie2_other_options="", minimap2_other_options="", fq_1=None, fq_2=None, assembler=None):
     # Delegate to minimap2 when requested (which_bowtie2 path contains 'minimap2')
     try:
         if which_bowtie2 and os.path.basename(which_bowtie2).lower().startswith("minimap2"):
@@ -372,7 +380,7 @@ def map_with_bowtie2(seed_file, original_fq_files, bowtie_out, resume, threads, 
                                      random_seed=random_seed, log_handler=log_handler,
                                      target_echo_name=target_echo_name, generate_fq=generate_fq,
                                      silent=silent, verbose_log=verbose_log, which_minimap2=which_bowtie2,
-                                     minimap2_other_options=bowtie2_other_options, fq_1=fq_1, fq_2=fq_2,
+                                     minimap2_other_options=minimap2_other_options, fq_1=fq_1, fq_2=fq_2,
                                      assembler=assembler)
     except NameError:
         pass
@@ -555,7 +563,15 @@ def map_with_minimap2(seed_file, original_fq_files, bowtie_out, resume, threads,
                         sys.stdout.write(samtools_cmd + "\n")
                 sproc = subprocess.Popen(samtools_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
                 sout, serr = sproc.communicate()
-                fastq_cmd = "samtools fastq -1 " + total_seed_fq[0] + " -2 /dev/null " + total_seed_sam[1] + ".sorted.bam"
+                # If original data are paired-end, write first mate to total_seed_fq[0].
+                # If single-end, write singletons to total_seed_fq[0] using -s.
+                if fq_1 and fq_2:
+                    fastq_cmd = "samtools fastq -1 " + total_seed_fq[0] + " -2 /dev/null " + total_seed_sam[1] + ".sorted.bam"
+                else:
+                    # For single-end libraries, write all mapped reads to the single output
+                    # file using -0. Using -s writes only paired-singletons, which is
+                    # empty for single-end libraries and produced a 0-byte file.
+                    fastq_cmd = "samtools fastq -0 " + total_seed_fq[0] + " " + total_seed_sam[1] + ".sorted.bam"
                 # write only single file paired into .fq like bowtie wrapper used to
                 fproc = subprocess.Popen(fastq_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
                 fout, ferr = fproc.communicate()

@@ -1,58 +1,43 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -e # Stop jika ada error
 
-# Usage: ./install_getorganelle.sh [download_dir]
-# Default download_dir: ~/Downloads
-
-DOWNLOAD_DIR="${1:-$HOME/Downloads}"
-REPO_VER="1.7.4.1"
-DEP_VER="v1.7.0"
-
-mkdir -p "$DOWNLOAD_DIR"
-cd "$DOWNLOAD_DIR"
-
-echo "Downloading GetOrganelle ${REPO_VER}..."
-curl -L "https://github.com/Kinggerm/GetOrganelle/archive/${REPO_VER}.tar.gz" | tar zx
-if [ -d "GetOrganelle-${REPO_VER}" ]; then
-  mv "GetOrganelle-${REPO_VER}" GetOrganelle
+# ==========================================
+# SIMPLE INSTALLER SCRIPT
+# ==========================================
+# Pastikan Anda sudah berada di environment: getorganelle_longreads
+# Cek sederhana saja:
+if [[ "$CONDA_DEFAULT_ENV" != "getorganelle_longreads" ]]; then
+    echo "ERROR: Anda SALAH KAMAR."
+    echo "Mohon ketik: conda activate getorganelle_longreads"
+    exit 1
 fi
 
-cd GetOrganelle
+CURRENT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 
-# Choose dependency archive by OS
-OS_NAME=$(uname)
-if [ "$OS_NAME" = "Linux" ]; then
-  DEP_ARCH="v1.7.0-linux.tar.gz"
-elif [ "$OS_NAME" = "Darwin" ]; then
-  DEP_ARCH="v1.7.0-macOS.tar.gz"
-else
-  echo "Unsupported OS: $OS_NAME" >&2
-  exit 1
-fi
+echo "=== Mulai Instalasi Bertahap ==="
 
-echo "Downloading GetOrganelleDep ${DEP_VER} (${DEP_ARCH}) into $(pwd)..."
-curl -L "https://github.com/Kinggerm/GetOrganelleDep/releases/download/${DEP_VER}/${DEP_ARCH}" | tar zx
+# TAHAP 1: Core Libraries (Dari conda-forge)
+echo "[1/3] Install Library Python (Numpy, Matplotlib, dll)..."
+conda install -y -c conda-forge \
+    numpy \
+    pandas \
+    matplotlib \
+    scipy \
+    sympy \
+    requests \
+    psutil \
+    biopython
 
-cd ..
+# TAHAP 2: Tools Bioinformatika (Dari bioconda)
+echo "[2/3] Install Tools (Flye, Spades, Blast, dll)..."
+# Kita pisah biar tidak berat
+conda install -y -c bioconda -c conda-forge spades flye canu raven-assembler minimap2
+conda install -y -c bioconda -c conda-forge bowtie2 blast perl pigz bandage
 
-# Install pip if missing
-if ! command -v pip >/dev/null 2>&1; then
-  echo "pip not found — installing pip..."
-  curl https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py
-  python3 /tmp/get-pip.py
-fi
+# TAHAP 3: GetOrganelle
+echo "[3/3] Install Script GetOrganelle..."
+cd "$CURRENT_DIR"
+pip install --no-deps .
 
-# Install the package
-echo "Installing GetOrganelle via pip (local path)..."
-# Use --user by default if not running as root
-PIP_OPTS=""
-if [ "$EUID" -ne 0 ]; then
-  PIP_OPTS="--user"
-fi
-pip install $PIP_OPTS ./GetOrganelle
-
-# Optional Python libraries
-echo "Installing optional Python libraries (psutil, matplotlib)..."
-pip install $PIP_OPTS psutil matplotlib || true
-
-echo "Installation finished. Note: external binaries (minimap2, samtools, blastn/makeblastdb, spades/flye/canu/raven) must be installed or provided via --which- flags when running scripts."
+echo "=== SELESAI! ==="
+echo "Cek instalasi dengan perintah: get_organelle_from_reads.py --check-dependency"

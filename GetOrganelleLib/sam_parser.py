@@ -116,12 +116,28 @@ class MapRecords(object):
                         flag_fields[:8]
                     if (q_name, is_first) not in self.queries:
                         self.queries[(q_name, is_first)] = []
-                    if ref_real_len_dict:
+                    # Safely parse positions and reference lengths. SAM uses '*' and 0 for
+                    # unmapped records; avoid KeyError when reference name is '*' or
+                    # not present in provided ref_real_len_dict / headers.
+                    if ref_real_len_dict and ref_name in ref_real_len_dict and ref_name != '*':
                         pos = (int(pos) - 1) % ref_real_len_dict[ref_name] + 1
                         pos_next = (int(pos_next) - 1) % ref_real_len_dict[ref_name] + 1
                     else:
-                        pos = int(pos)
-                        pos_next = int(pos_next)
+                        try:
+                            pos = int(pos)
+                        except Exception:
+                            pos = 0
+                        try:
+                            pos_next = int(pos_next)
+                        except Exception:
+                            pos_next = 0
+
+                    # determine reference length if available, otherwise use 0
+                    if ref_name in self.references:
+                        ref_len_val = self.references[ref_name]["real_len"]
+                    else:
+                        ref_len_val = 0
+
                     self.queries[(q_name, is_first)].append(
                         MapRecord(ref=ref_name,
                                   position=pos,
@@ -140,7 +156,7 @@ class MapRecords(object):
                                   is_next_reversed=is_next_reversed,
                                   is_first=is_first,
                                   optional_fields=optional_fields,
-                                  ref_len=self.references[ref_name]["real_len"]))
+                                  ref_len=ref_len_val))
 
                     # all segments are mapped to the same reference
                     if int(lib_len) > 0:

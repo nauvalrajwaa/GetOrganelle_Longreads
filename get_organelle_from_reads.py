@@ -256,6 +256,8 @@ def get_options(description, version):
                                           "Choose 1 to choose the slowest but safest extension strategy. Default: %(default)s")
         group_extending.add_argument("--bowtie2-options", dest="bowtie2_options", default="--very-fast -t",
                                      help="Bowtie2 options, such as '--ma 3 --mp 5,2 --very-fast -t'. Default: %(default)s.")
+        group_extending.add_argument("--minimap2-options", dest="minimap2_options", default="",
+                         help="Minimap2 options, such as '-x map-ont -k15'. Default: %(default)s.")
         group_extending.add_argument("--larger-auto-ws", dest="larger_auto_ws", default=False, action="store_true",
                                      help="By using this flag, the empirical function for estimating W would tend to "
                                           "produce a relative larger W, which would speed up the matching in extending, "
@@ -954,12 +956,21 @@ def get_options(description, version):
                 MAX_RATIO_RL_WS = 0.8
                 break
 
-        if not executable(os.path.join(options.which_bowtie2, "bowtie2")):
-            log_handler.error(os.path.join(options.which_bowtie2, "bowtie2") + " not accessible!")
-            exit()
-        if not executable(os.path.join(options.which_bowtie2, "bowtie2-build") + " --large-index"):
-            log_handler.error(os.path.join(options.which_bowtie2, "bowtie2-build") + " not accessible!")
-            exit()
+        # allow using minimap2 as mapper by passing its executable to --which-bowtie2
+        which_bowtie2_val = options.which_bowtie2
+        wb_basename = os.path.basename(which_bowtie2_val).lower() if which_bowtie2_val else ""
+        if not wb_basename.startswith("minimap2"):
+            # normalize to directory when user passed full path to executable
+            if which_bowtie2_val and os.path.isfile(which_bowtie2_val) and os.access(which_bowtie2_val, os.X_OK):
+                wb_dir = os.path.dirname(which_bowtie2_val)
+            else:
+                wb_dir = which_bowtie2_val
+            if not executable(os.path.join(wb_dir, "bowtie2")):
+                log_handler.error(os.path.join(wb_dir, "bowtie2") + " not accessible!")
+                exit()
+            if not executable(os.path.join(wb_dir, "bowtie2-build") + " --large-index"):
+                log_handler.error(os.path.join(wb_dir, "bowtie2-build") + " not accessible!")
+                exit()
         # if not executable(os.path.join(options.which_bowtie2, "bowtie2-build-l")):
         #     log_handler.error(os.path.join(options.which_bowtie2, "bowtie2-build-l") + " not accessible!")
         #     exit()
@@ -1026,10 +1037,10 @@ def get_options(description, version):
 
 
 def estimate_maximum_n_reads_using_mapping(
-        twice_max_coverage, check_dir, original_fq_list, reads_paired,
-        maximum_n_reads_hard_bound, seed_files, organelle_types, in_customs, ex_customs, target_genome_sizes,
-        keep_temp, resume, other_spades_opts,
-        which_blast, which_spades, which_bowtie2, threads, random_seed, verbose_log, log_handler):
+    twice_max_coverage, check_dir, original_fq_list, reads_paired,
+    maximum_n_reads_hard_bound, seed_files, organelle_types, in_customs, ex_customs, target_genome_sizes,
+    keep_temp, resume, other_spades_opts,
+    which_blast, which_spades, which_bowtie2, threads, random_seed, verbose_log, log_handler, assembler=None):
     from GetOrganelleLib.sam_parser import MapRecords, get_cover_range
     if executable(os.path.join(UTILITY_PATH, "slim_graph.py -h")):
         which_slim = UTILITY_PATH
@@ -1129,8 +1140,11 @@ def estimate_maximum_n_reads_using_mapping(
                 seed_file=seed_f, original_fq_files=check_fq_files, bowtie_out=bowtie_out_base, resume=resume,
                 threads=threads, random_seed=random_seed, generate_fq=True, target_echo_name="seed",
                 log_handler=log_handler if verbose_log else None, verbose_log=verbose_log, silent=not verbose_log,
-                which_bowtie2=which_bowtie2, assembler=options.assembler)
-            seed_fq_size = os.path.getsize(mapped_fq)
+                which_bowtie2=which_bowtie2, assembler=assembler)
+            if os.path.exists(mapped_fq):
+                seed_fq_size = os.path.getsize(mapped_fq)
+            else:
+                seed_fq_size = 0
             if not seed_fq_size:
                 if sum(no_more_new_reads) == len(no_more_new_reads):
                     if log_handler:
@@ -3380,7 +3394,7 @@ def get_anti_with_fas(word_size, anti_words, anti_input, original_fq_files, log_
 
 def making_seed_reads_using_mapping(seed_file, original_fq_files,
                                     out_base, resume, verbose_log, threads, random_seed, organelle_type, prefix,
-                                    keep_temp, bowtie2_other_options, log_handler, which_bowtie2="", assembler=None):
+                                    keep_temp, bowtie2_other_options, minimap2_other_options, log_handler, which_bowtie2="", assembler=None):
     seed_dir = os.path.join(out_base, prefix + "seed")
     if not os.path.exists(seed_dir):
         os.mkdir(seed_dir)
@@ -3398,7 +3412,7 @@ def making_seed_reads_using_mapping(seed_file, original_fq_files,
                      bowtie_out=bowtie_out_base, resume=resume, threads=threads, random_seed=random_seed,
                      generate_fq=True, target_echo_name="seed", log_handler=log_handler, verbose_log=verbose_log,
                      which_bowtie2=which_bowtie2, bowtie2_mode="", bowtie2_other_options=bowtie2_other_options,
-                     assembler=assembler)
+                     minimap2_other_options=minimap2_other_options, assembler=assembler)
     if not keep_temp:
         for seed_index_file in [x for x in os.listdir(seed_dir) if x.startswith(os.path.basename(seed_index_base))]:
             os.remove(os.path.join(seed_dir, seed_index_file))
@@ -3419,7 +3433,7 @@ def making_seed_reads_using_mapping(seed_file, original_fq_files,
 
 def get_anti_lines_using_mapping(anti_seed, seed_sam_files, original_fq_files,
                                  out_base, resume, verbose_log, threads,
-                                 random_seed, prefix, keep_temp, bowtie2_other_options, log_handler, which_bowtie2="", assembler=None):
+                                 random_seed, prefix, keep_temp, bowtie2_other_options, minimap2_other_options, log_handler, which_bowtie2="", assembler=None):
     from GetOrganelleLib.sam_parser import get_heads_from_sam_fast
     seed_dir = os.path.join(out_base, prefix + "seed")
     if not os.path.exists(seed_dir):
@@ -3436,10 +3450,10 @@ def get_anti_lines_using_mapping(anti_seed, seed_sam_files, original_fq_files,
 
     if anti_seed:
         map_with_bowtie2(seed_file=anti_seed, original_fq_files=original_fq_files,
-                 bowtie_out=bowtie_out_base, resume=resume, threads=threads, random_seed=random_seed,
-                 log_handler=log_handler, target_echo_name="anti-seed", generate_fq=False, verbose_log=verbose_log,
-                 which_bowtie2=which_bowtie2, bowtie2_mode="", bowtie2_other_options=bowtie2_other_options,
-                 assembler=assembler)
+             bowtie_out=bowtie_out_base, resume=resume, threads=threads, random_seed=random_seed,
+             log_handler=log_handler, target_echo_name="anti-seed", generate_fq=False, verbose_log=verbose_log,
+             which_bowtie2=which_bowtie2, bowtie2_mode="", bowtie2_other_options=bowtie2_other_options,
+             minimap2_other_options=minimap2_other_options, assembler=assembler)
 
         log_handler.info("Parsing bowtie2 result ...")
         anti_lines = get_heads_from_sam_fast(anti_seed_sam[1]) - get_heads_from_sam_fast(*seed_sam_files)
@@ -4566,7 +4580,7 @@ def main():
                     out_base=out_base, resume=resume, verbose_log=verb_log, threads=options.threads,
                     random_seed=options.random_seed, organelle_type=options.organelle_type[go_t],
                     prefix=options.prefix, keep_temp=options.keep_temp_files,
-                    bowtie2_other_options=options.bowtie2_options, which_bowtie2=options.which_bowtie2,
+                    bowtie2_other_options=options.bowtie2_options, minimap2_other_options=options.minimap2_options, which_bowtie2=options.which_bowtie2,
                     log_handler=log_handler, assembler=options.assembler)
                 seed_fq_files.append(seed_fq)
                 seed_sam_files.append(seed_sam)
@@ -4577,7 +4591,7 @@ def main():
                 verbose_log=verb_log, threads=options.threads,
                 random_seed=options.random_seed, prefix=options.prefix,
                 keep_temp=options.keep_temp_files, bowtie2_other_options=options.bowtie2_options,
-                which_bowtie2=options.which_bowtie2, log_handler=log_handler, assembler=options.assembler)
+                minimap2_other_options=options.minimap2_options, which_bowtie2=options.which_bowtie2, log_handler=log_handler, assembler=options.assembler)
             log_handler.info("Making seed reads finished.\n")
 
             log_handler.info("Checking seed reads and parameters ...")
