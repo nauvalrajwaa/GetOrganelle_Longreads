@@ -33,7 +33,8 @@ if python_version == "2.7+":
             return repr(self.value)
 else:
     from subprocess import getstatusoutput
-import subprocess
+    import subprocess
+    import gzip
 # aborted
 # directory
 # command not found
@@ -362,7 +363,19 @@ def build_bowtie2_db(seed_file, seed_index_base, which_bowtie2, target_echo_name
 
 def map_with_bowtie2(seed_file, original_fq_files, bowtie_out, resume, threads, random_seed, log_handler,
                      target_echo_name="", generate_fq=True, silent=False, verbose_log=False, which_bowtie2="",
-                     bowtie2_mode="", bowtie2_other_options="", fq_1=None, fq_2=None):
+                     bowtie2_mode="", bowtie2_other_options="", fq_1=None, fq_2=None, assembler=None):
+    # Delegate to minimap2 when requested (which_bowtie2 path contains 'minimap2')
+    try:
+        if which_bowtie2 and os.path.basename(which_bowtie2).lower().startswith("minimap2"):
+            return map_with_minimap2(seed_file=seed_file, original_fq_files=original_fq_files,
+                                     bowtie_out=bowtie_out, resume=resume, threads=threads,
+                                     random_seed=random_seed, log_handler=log_handler,
+                                     target_echo_name=target_echo_name, generate_fq=generate_fq,
+                                     silent=silent, verbose_log=verbose_log, which_minimap2=which_bowtie2,
+                                     minimap2_other_options=bowtie2_other_options, fq_1=fq_1, fq_2=fq_2,
+                                     assembler=assembler)
+    except NameError:
+        pass
     res_path_name, res_base_name = os.path.split(bowtie_out)
     total_seed_fq = [os.path.join(res_path_name, x + res_base_name + ".fq") for x in ("temp.", "")]
     total_seed_sam = [os.path.join(res_path_name, x + res_base_name + ".sam") for x in ("temp.", "")]
@@ -438,8 +451,164 @@ def map_with_bowtie2(seed_file, original_fq_files, bowtie_out, resume, threads, 
             raise Exception("Cannot find bowtie2 result!")
 
 
+def map_with_minimap2(seed_file, original_fq_files, bowtie_out, resume, threads, random_seed, log_handler,
+                      target_echo_name="", generate_fq=True, silent=False, verbose_log=False, which_minimap2="",
+                      minimap2_other_options="", fq_1=None, fq_2=None, assembler=None):
+    """
+    Minimal wrapper to map reads with minimap2 and (optionally) extract mapped FASTQ using samtools.
+    Produces same output files as map_with_bowtie2: <bowtie_out>.sam and optionally <bowtie_out>.fq
+    """
+    res_path_name, res_base_name = os.path.split(bowtie_out)
+    total_seed_fq = [os.path.join(res_path_name, x + res_base_name + ".fq") for x in ("temp.", "")]
+    total_seed_sam = [os.path.join(res_path_name, x + res_base_name + ".sam") for x in ("temp.", "")]
+    if resume and (os.path.exists(total_seed_fq[1]) or not generate_fq) and os.path.exists(total_seed_sam[1]):
+        if not silent:
+            if log_handler:
+                log_handler.info((target_echo_name + " ") * int(bool(target_echo_name)) + "reads existed!")
+            else:
+                sys.stdout.write((target_echo_name + " ") * int(bool(target_echo_name)) + "reads existed!\n")
+        return
+    # build minimap2 command
+    if not silent:
+        if log_handler:
+            log_handler.info("Mapping reads to " + target_echo_name + " using minimap2 ...")
+        else:
+            sys.stdout.write("Mapping reads to " + target_echo_name + " using minimap2 ...\n")
+    this_input_fq_data = []
+    if fq_1 and fq_2:
+        this_input_fq_data = [fq_1, fq_2]
+    if original_fq_files:
+        this_input_fq_data += original_fq_files
+    if not this_input_fq_data:
+        raise ValueError("Parameters: original_fq_files or (fq_1 and fq_2) is/are needed!")
+
+    # helper: estimate average read length from the first available FASTQ
+    def _estimate_avg_read_len(fq_list, max_reads=200):
+        lengths = []
+        for f in fq_list:
+            try:
+                opener = gzip.open if f.endswith('.gz') else open
+                with opener(f, 'rt', errors='ignore') as fh:
+                    i = 0
+                    while i < max_reads:
+                        header = fh.readline()
+                        if not header:
+                            break
+                        seq = fh.readline()
+                        fh.readline()
+                        fh.readline()
+                        if not seq:
+                            break
+                        lengths.append(len(seq.strip()))
+                        i += 1
+            except Exception:
+                continue
+            if lengths:
+                break
+        if not lengths:
+            return 0
+        return sum(lengths) / float(len(lengths))
+
+    # determine preset: respect user-provided minimap2 options if present; otherwise auto-detect
+    minimap2_bin = which_minimap2 or "minimap2"
+    if minimap2_other_options:
+        # user explicitly provided options; use them
+        this_command = "{} -t {} -a {} {} {} > {}".format(minimap2_bin, str(threads), minimap2_other_options, seed_file, " ".join(this_input_fq_data), total_seed_sam[0])
+    else:
+        # prefer assembler flag when provided
+        preset = None
+        if assembler and isinstance(assembler, str) and assembler.lower() in ("flye", "canu", "raven"):
+            preset = 'map-ont'
+        else:
+            avg_len = _estimate_avg_read_len(this_input_fq_data)
+            # consider reads long if average read length > 1000 bases -> use ONT preset
+            if avg_len and avg_len > 1000:
+                preset = 'map-ont'
+            else:
+                preset = 'sr'
+        this_command = "{} -t {} -a -x {} {} {} > {}".format(minimap2_bin, str(threads), preset, seed_file, " ".join(this_input_fq_data), total_seed_sam[0])
+    if not silent and verbose_log:
+        if log_handler:
+            log_handler.info(this_command)
+        else:
+            sys.stdout.write(this_command + "\n")
+    proc = subprocess.Popen(this_command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
+    output, err = proc.communicate()
+    outstr = output.decode("utf8") if output else ""
+    if "error" in outstr.lower() or "err" in outstr.lower():
+        if log_handler:
+            log_handler.error(outstr)
+        else:
+            sys.stdout.write("\nError: " + outstr + "\n")
+        raise Exception("minimap2 mapping failed")
+    # if SAM produced, move temp->final
+    if os.path.exists(total_seed_sam[0]):
+        os.rename(total_seed_sam[0], total_seed_sam[1])
+        if generate_fq:
+            # require samtools to convert to FASTQ
+            try:
+                samtools_cmd = "samtools view -F 4 -b " + total_seed_sam[1] + " | samtools sort -n -o " + total_seed_sam[1] + ".sorted.bam"
+                if verbose_log:
+                    if log_handler:
+                        log_handler.info(samtools_cmd)
+                    else:
+                        sys.stdout.write(samtools_cmd + "\n")
+                sproc = subprocess.Popen(samtools_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
+                sout, serr = sproc.communicate()
+                fastq_cmd = "samtools fastq -1 " + total_seed_fq[0] + " -2 /dev/null " + total_seed_sam[1] + ".sorted.bam"
+                # write only single file paired into .fq like bowtie wrapper used to
+                fproc = subprocess.Popen(fastq_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
+                fout, ferr = fproc.communicate()
+                # move temp fq
+                if os.path.exists(total_seed_fq[0]):
+                    os.rename(total_seed_fq[0], total_seed_fq[1])
+            except Exception as e:
+                if log_handler:
+                    log_handler.error(str(e))
+                else:
+                    sys.stdout.write(str(e) + "\n")
+                raise
+        if not silent:
+            if log_handler:
+                log_handler.info("Mapping finished.")
+            else:
+                sys.stdout.write("Mapping finished.\n")
+    else:
+        raise Exception("Cannot find minimap2 result!")
+
+
 def mapping_with_bowtie2_for_library(graph_fasta, fq_1, fq_2, out_base, threads, resume, rand_seed,
                                      log_handler, verbose_log, which_bowtie2=""):
+    # Delegate to minimap2 if requested
+    try:
+        if which_bowtie2 and os.path.basename(which_bowtie2).lower().startswith("minimap2"):
+            # minimap2 mapping for whole graph: produce SAM at out_base*.sam
+            mapping_sam = [os.path.join(os.path.split(out_base)[0], x + os.path.split(out_base)[1] + "scaffold_bowtie.sam")
+                           for x in ("temp.", "")]
+            if resume and os.path.exists(mapping_sam[1]):
+                log_handler.info("Mapping result existed!")
+                return mapping_sam[1]
+            log_handler.info("Mapping reads to graph - minimap2 index ...")
+            minimap2_bin = which_bowtie2 or "minimap2"
+            this_command = minimap2_bin + " -t " + str(threads) + " -a -x sr " + graph_fasta + " " + fq_1 + " " + fq_2 + " > " + mapping_sam[0]
+            if verbose_log:
+                log_handler.info(this_command)
+            make_map = subprocess.Popen(this_command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
+            output, err = make_map.communicate()
+            if "(ERR)" in output.decode("utf8") or "Error:" in output.decode("utf8"):
+                log_handler.error('\n' + output.decode("utf8"))
+                return False
+            if verbose_log:
+                log_handler.info("\n" + output.decode("utf8").strip())
+            if os.path.exists(mapping_sam[0]):
+                os.rename(mapping_sam[0], mapping_sam[1])
+                log_handler.info("Mapping finished.")
+                return mapping_sam[1]
+            else:
+                log_handler.error("Cannot find minimap2 result!")
+                return False
+    except NameError:
+        pass
 
     log_handler.info("Making seed - bowtie2 index ...")
     this_command = os.path.join(which_bowtie2, "bowtie2-build") + " --seed " + str(rand_seed) + " --large-index " + \

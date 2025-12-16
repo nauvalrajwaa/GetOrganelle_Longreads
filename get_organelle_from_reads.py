@@ -395,9 +395,22 @@ def get_options(description, version):
                                          help="Assign the path to SPAdes binary files if not added to the path. "
                                               "Default: try \"" + os.path.realpath(GO_DEP_PATH) +
                                               "/SPAdes\" first, then $PATH")
+        group_computational.add_argument("--which-flye", dest="which_flye", default="",
+                                         help="Assign the path to Flye binary if not added to the path. "
+                                              "Default: try $PATH or provide full path")
+        group_computational.add_argument("--which-canu", dest="which_canu", default="",
+                                         help="Assign the path to Canu binary if not added to the path. "
+                                              "Default: try $PATH or provide full path")
+        group_computational.add_argument("--which-raven", dest="which_raven", default="",
+                                         help="Assign the path to Raven binary if not added to the path. "
+                                              "Default: try $PATH or provide full path")
+        group_computational.add_argument("--assembler", dest="assembler", default="spades",
+                                         help="Assembler to use: 'spades' (default) or 'flye' (recommended for ONT).")
         group_computational.add_argument("--which-bandage", dest="which_bandage", default="",
                                          help="Assign the path to bandage binary file if not added to the path. "
                                               "Default: try $PATH")
+        group_computational.add_argument("--reconstruct-overlap", dest="reconstruct_overlap", type=int, default=55,
+                         help="Overlap (-L) used when reconstructing graph from assembler contigs (default: 55)")
         group_computational.add_argument("--continue", dest="script_resume", default=False, action="store_true",
                                          help="Several check points based on files produced, rather than on the log file, "
                                               "so keep in mind that this script will NOT detect the difference "
@@ -690,7 +703,7 @@ def get_options(description, version):
             lib_versions_info.append("psutil " + psutil.__version__)
         log_handler.info("PYTHON LIBS: " + "; ".join(lib_versions_info))
         options.which_bowtie2 = detect_bowtie2_path(options.which_bowtie2, GO_DEP_PATH)
-        if options.run_spades:
+        if options.assembler == 'spades' and options.run_spades:
             options.which_spades = detect_spades_path(options.which_spades, GO_DEP_PATH)
         options.which_blast = detect_blast_path(options.which_blast, GO_DEP_PATH)
         dep_versions_info = []
@@ -1116,7 +1129,7 @@ def estimate_maximum_n_reads_using_mapping(
                 seed_file=seed_f, original_fq_files=check_fq_files, bowtie_out=bowtie_out_base, resume=resume,
                 threads=threads, random_seed=random_seed, generate_fq=True, target_echo_name="seed",
                 log_handler=log_handler if verbose_log else None, verbose_log=verbose_log, silent=not verbose_log,
-                which_bowtie2=which_bowtie2)
+                which_bowtie2=which_bowtie2, assembler=options.assembler)
             seed_fq_size = os.path.getsize(mapped_fq)
             if not seed_fq_size:
                 if sum(no_more_new_reads) == len(no_more_new_reads):
@@ -1582,7 +1595,8 @@ def check_parameters(word_size, original_fq_files, seed_fs_files, seed_fq_files,
                                      bowtie_out=bowtie_out_base, resume=resume, threads=threads,
                                      random_seed=random_seed, target_echo_name=organelle_types[go_t],
                                      log_handler=log_handler, generate_fq=False, silent=verbose_log,
-                                     which_bowtie2=which_bowtie2, bowtie2_mode="--very-fast-local")
+                                     which_bowtie2=which_bowtie2, bowtie2_mode="--very-fast-local",
+                                     assembler=options.assembler)
                     mapping_records = MapRecords(bowtie_out_base + ".sam")
                     mapping_records.update_coverages()
                     coverage_info = mapping_records.coverages
@@ -3366,7 +3380,7 @@ def get_anti_with_fas(word_size, anti_words, anti_input, original_fq_files, log_
 
 def making_seed_reads_using_mapping(seed_file, original_fq_files,
                                     out_base, resume, verbose_log, threads, random_seed, organelle_type, prefix,
-                                    keep_temp, bowtie2_other_options, log_handler, which_bowtie2=""):
+                                    keep_temp, bowtie2_other_options, log_handler, which_bowtie2="", assembler=None):
     seed_dir = os.path.join(out_base, prefix + "seed")
     if not os.path.exists(seed_dir):
         os.mkdir(seed_dir)
@@ -3383,7 +3397,8 @@ def making_seed_reads_using_mapping(seed_file, original_fq_files,
     map_with_bowtie2(seed_file=seed_file, original_fq_files=original_fq_files,
                      bowtie_out=bowtie_out_base, resume=resume, threads=threads, random_seed=random_seed,
                      generate_fq=True, target_echo_name="seed", log_handler=log_handler, verbose_log=verbose_log,
-                     which_bowtie2=which_bowtie2, bowtie2_mode="", bowtie2_other_options=bowtie2_other_options)
+                     which_bowtie2=which_bowtie2, bowtie2_mode="", bowtie2_other_options=bowtie2_other_options,
+                     assembler=assembler)
     if not keep_temp:
         for seed_index_file in [x for x in os.listdir(seed_dir) if x.startswith(os.path.basename(seed_index_base))]:
             os.remove(os.path.join(seed_dir, seed_index_file))
@@ -3404,7 +3419,7 @@ def making_seed_reads_using_mapping(seed_file, original_fq_files,
 
 def get_anti_lines_using_mapping(anti_seed, seed_sam_files, original_fq_files,
                                  out_base, resume, verbose_log, threads,
-                                 random_seed, prefix, keep_temp, bowtie2_other_options, log_handler, which_bowtie2=""):
+                                 random_seed, prefix, keep_temp, bowtie2_other_options, log_handler, which_bowtie2="", assembler=None):
     from GetOrganelleLib.sam_parser import get_heads_from_sam_fast
     seed_dir = os.path.join(out_base, prefix + "seed")
     if not os.path.exists(seed_dir):
@@ -3421,9 +3436,10 @@ def get_anti_lines_using_mapping(anti_seed, seed_sam_files, original_fq_files,
 
     if anti_seed:
         map_with_bowtie2(seed_file=anti_seed, original_fq_files=original_fq_files,
-                         bowtie_out=bowtie_out_base, resume=resume, threads=threads, random_seed=random_seed,
-                         log_handler=log_handler, target_echo_name="anti-seed", generate_fq=False, verbose_log=verbose_log,
-                         which_bowtie2=which_bowtie2, bowtie2_mode="", bowtie2_other_options=bowtie2_other_options)
+                 bowtie_out=bowtie_out_base, resume=resume, threads=threads, random_seed=random_seed,
+                 log_handler=log_handler, target_echo_name="anti-seed", generate_fq=False, verbose_log=verbose_log,
+                 which_bowtie2=which_bowtie2, bowtie2_mode="", bowtie2_other_options=bowtie2_other_options,
+                 assembler=assembler)
 
         log_handler.info("Parsing bowtie2 result ...")
         anti_lines = get_heads_from_sam_fast(anti_seed_sam[1]) - get_heads_from_sam_fast(*seed_sam_files)
@@ -3539,21 +3555,204 @@ def assembly_with_spades(spades_kmer, spades_out_put, parameters, out_base, pref
             log_handler.info(output)
         log_handler.warning("Assembling exited halfway.\n")
         return True
-    else:
-        spades_log = output.split("\n")
+
+
+def assembly_with_flye(spades_kmer, flye_out_put, parameters, out_base, prefix, original_fq_files, reads_paired,
+                       which_flye, verbose_log, resume, threads, log_handler, reconstruct_overlap=55, genome_size="200k"):
+    """
+    Simple Flye wrapper for ONT assembly. uses first available read file(s) as input.
+    """
+    # choose reads: prefer unpaired/first FASTQ in original_fq_files or extended files if exist
+    read_inputs = []
+    # if extended single files exist, use them
+    for i in range(len(original_fq_files)):
+        candidate = os.path.join(out_base, prefix + "extended_" + str(i + 1) + ".fq")
+        if os.path.exists(candidate) and os.path.getsize(candidate) > 0:
+            read_inputs.append(candidate)
+    # fallback to original_fq_files
+    if not read_inputs:
+        for f in original_fq_files:
+            if os.path.exists(f) and os.path.getsize(f) > 0:
+                read_inputs.append(f)
+    if not read_inputs:
+        log_handler.error("No reads found for Flye assembly!")
+        return False
+
+    if resume and os.path.exists(flye_out_put):
         if verbose_log:
-            log_handler.info(output)
-        for line in spades_log:
-            line = line.strip()
-            if line.count(":") > 2 and "Insert size = " in line and \
-                    line.split()[0].replace(":", "").replace(".", "").isdigit():
-                try:
-                    log_handler.info(line.split("   ")[-1].split(", read length =")[0].strip())
-                except IndexError:
-                    pass
-        log_handler.info('Assembling finished.\n')
+            log_handler.info("Flye output existed, skipping assembly.")
         return True
 
+    # build command: use --nano-raw for ONT; user must ensure reads are raw ONT
+    reads_arg = ",".join(read_inputs)
+    flye_bin = os.path.join(which_flye, "flye") if which_flye else "flye"
+    flye_cmd = [flye_bin, "--nano-raw", reads_arg, "--out-dir", flye_out_put, "--threads", str(threads), "--genome-size", str(genome_size)]
+    if verbose_log:
+        log_handler.info("Running Flye: " + " ".join(flye_cmd))
+    try:
+        proc = subprocess.Popen(" ".join(flye_cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
+        out, err = proc.communicate()
+        outstr = out.decode("utf8") if out else ""
+        if "error" in outstr.lower():
+            log_handler.error(outstr)
+            return False
+    except Exception as e:
+        log_handler.error(str(e))
+        return False
+
+    if os.path.exists(flye_out_put):
+        # convert Flye contigs to assembly_graph.fastg for downstream slimming
+        contig_candidates = [os.path.join(flye_out_put, 'assembly.fasta'),
+                             os.path.join(flye_out_put, 'assembly.fa'),
+                             os.path.join(flye_out_put, 'contigs.fasta'),
+                             os.path.join(flye_out_put, 'contigs.fa')]
+        contig_file = None
+        for c in contig_candidates:
+            if os.path.exists(c):
+                contig_file = c
+                break
+        if contig_file:
+            kdir = os.path.join(flye_out_put, 'K0')
+            try:
+                os.makedirs(kdir, exist_ok=True)
+                recon_cmd = [sys.executable, os.path.join(UTILITY_PATH, 'reconstruct_graph_from_fasta.py'),
+                             '-i', contig_file, '-o', os.path.join(kdir, 'assembly_graph.fastg'), '-L', str(reconstruct_overlap)]
+                if verbose_log:
+                    log_handler.info('Running: ' + ' '.join(recon_cmd))
+                subprocess.check_call(recon_cmd)
+                log_handler.info("Flye assembling finished and contigs converted to assembly_graph.fastg.")
+                return True
+            except Exception as e:
+                log_handler.error("Flye assembled but converting contigs to graph failed: %s" % str(e))
+                return False
+        else:
+            log_handler.info("Flye assembling finished (no contigs found to convert).")
+            return True
+    else:
+        log_handler.error("Flye assembling failed.")
+        return False
+
+
+def assembly_with_canu(spaces_kmer, canu_out_put, parameters, out_base, prefix, original_fq_files, reads_paired,
+                      which_canu, verbose_log, resume, threads, log_handler, reconstruct_overlap=55, genome_size="200k"):
+    """
+    Simple Canu wrapper for ONT assembly.
+    """
+    read_inputs = []
+    for i in range(len(original_fq_files)):
+        candidate = os.path.join(out_base, prefix + "extended_" + str(i + 1) + ".fq")
+        if os.path.exists(candidate) and os.path.getsize(candidate) > 0:
+            read_inputs.append(candidate)
+    if not read_inputs:
+        for f in original_fq_files:
+            if os.path.exists(f) and os.path.getsize(f) > 0:
+                read_inputs.append(f)
+    if not read_inputs:
+        log_handler.error("No reads found for Canu assembly!")
+        return False
+
+    if resume and os.path.exists(canu_out_put):
+        if verbose_log:
+            log_handler.info("Canu output existed, skipping assembly.")
+        return True
+
+    reads_arg = ",".join(read_inputs)
+    canu_bin = os.path.join(which_canu, "canu") if which_canu else "canu"
+    # Canu expects genomeSize without unit or with 'k' suffix; allow passing string
+    canu_cmd = [canu_bin, "-p", "getorg", "-d", canu_out_put, "genomeSize=" + str(genome_size), "useGrid=false", "-nanopore-raw", reads_arg, "maxThreads=" + str(threads)]
+    if verbose_log:
+        log_handler.info("Running Canu: " + " ".join(canu_cmd))
+    try:
+        proc = subprocess.Popen(" ".join(canu_cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
+        out, err = proc.communicate()
+        outstr = out.decode("utf8") if out else ""
+        if "error" in outstr.lower():
+            log_handler.error(outstr)
+            return False
+    except Exception as e:
+        log_handler.error(str(e))
+        return False
+
+    contig_file = os.path.join(canu_out_put, "getorg.contigs.fasta")
+    if os.path.exists(contig_file):
+        # convert Canu contigs to assembly_graph.fastg for downstream slimming
+        kdir = os.path.join(canu_out_put, 'K0')
+        try:
+            os.makedirs(kdir, exist_ok=True)
+            recon_cmd = [sys.executable, os.path.join(UTILITY_PATH, 'reconstruct_graph_from_fasta.py'),
+                         '-i', contig_file, '-o', os.path.join(kdir, 'assembly_graph.fastg'), '-L', str(reconstruct_overlap)]
+            if verbose_log:
+                log_handler.info('Running: ' + ' '.join(recon_cmd))
+            subprocess.check_call(recon_cmd)
+            log_handler.info("Canu assembling finished and contigs converted to assembly_graph.fastg.")
+            return True
+        except Exception as e:
+            log_handler.error("Canu assembled but converting contigs to graph failed: %s" % str(e))
+            return False
+    else:
+        log_handler.error("Canu assembling failed or contigs not found.")
+        return False
+
+
+def assembly_with_raven(spaces_kmer, raven_out_put, parameters, out_base, prefix, original_fq_files, reads_paired,
+                       which_raven, verbose_log, resume, threads, log_handler, reconstruct_overlap=55):
+    """
+    Simple Raven wrapper for ONT assembly.
+    """
+    read_inputs = []
+    for i in range(len(original_fq_files)):
+        candidate = os.path.join(out_base, prefix + "extended_" + str(i + 1) + ".fq")
+        if os.path.exists(candidate) and os.path.getsize(candidate) > 0:
+            read_inputs.append(candidate)
+    if not read_inputs:
+        for f in original_fq_files:
+            if os.path.exists(f) and os.path.getsize(f) > 0:
+                read_inputs.append(f)
+    if not read_inputs:
+        log_handler.error("No reads found for Raven assembly!")
+        return False
+
+    if resume and os.path.exists(raven_out_put):
+        if verbose_log:
+            log_handler.info("Raven output existed, skipping assembly.")
+        return True
+
+    reads_arg = " ".join(read_inputs)
+    raven_bin = os.path.join(which_raven, "raven") if which_raven else "raven"
+    out_fa = os.path.join(raven_out_put, "raven_assembly.fasta")
+    raven_cmd = raven_bin + " -t " + str(threads) + " " + reads_arg + " > " + out_fa
+    if verbose_log:
+        log_handler.info("Running Raven: " + raven_cmd)
+    try:
+        proc = subprocess.Popen(raven_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
+        out, err = proc.communicate()
+        outstr = out.decode("utf8") if out else ""
+        if "error" in outstr.lower():
+            log_handler.error(outstr)
+            return False
+    except Exception as e:
+        log_handler.error(str(e))
+        return False
+
+    if os.path.exists(out_fa):
+        # convert Raven contigs to assembly_graph.fastg for downstream slimming
+        kdir = os.path.join(raven_out_put, 'K0')
+        try:
+            os.makedirs(kdir, exist_ok=True)
+            recon_cmd = [sys.executable, os.path.join(UTILITY_PATH, 'reconstruct_graph_from_fasta.py'),
+                         '-i', out_fa, '-o', os.path.join(kdir, 'assembly_graph.fastg'), '-L', str(reconstruct_overlap)]
+            if verbose_log:
+                log_handler.info('Running: ' + ' '.join(recon_cmd))
+            subprocess.check_call(recon_cmd)
+            log_handler.info("Raven assembling finished and contigs converted to assembly_graph.fastg.")
+            return True
+        except Exception as e:
+            log_handler.error("Raven assembled but converting contigs to graph failed: %s" % str(e))
+            return False
+    else:
+        log_handler.error("Raven assembling failed.")
+        return False
+    
 
 def slim_spades_result(organelle_types, in_custom, ex_custom, spades_output, ignore_kmer_res, max_slim_extending_len,
                        verbose_log, log_handler, threads, which_blast="", resume=False, keep_temp=False):
@@ -4368,7 +4567,7 @@ def main():
                     random_seed=options.random_seed, organelle_type=options.organelle_type[go_t],
                     prefix=options.prefix, keep_temp=options.keep_temp_files,
                     bowtie2_other_options=options.bowtie2_options, which_bowtie2=options.which_bowtie2,
-                    log_handler=log_handler)
+                    log_handler=log_handler, assembler=options.assembler)
                 seed_fq_files.append(seed_fq)
                 seed_sam_files.append(seed_sam)
                 seed_fs_files.append(new_seed_f)
@@ -4378,7 +4577,7 @@ def main():
                 verbose_log=verb_log, threads=options.threads,
                 random_seed=options.random_seed, prefix=options.prefix,
                 keep_temp=options.keep_temp_files, bowtie2_other_options=options.bowtie2_options,
-                which_bowtie2=options.which_bowtie2, log_handler=log_handler)
+                which_bowtie2=options.which_bowtie2, log_handler=log_handler, assembler=options.assembler)
             log_handler.info("Making seed reads finished.\n")
 
             log_handler.info("Checking seed reads and parameters ...")
@@ -4501,7 +4700,8 @@ def main():
 
         """ assembly """
         is_assembled = False
-        if options.run_spades:
+        # SPAdes (default) — keep existing SPAdes logic and flags
+        if options.assembler == 'spades' and options.run_spades:
             if not (resume and os.path.exists(os.path.join(spades_output, 'assembly_graph.fastg'))):
                 if extended_fq_gz_exist and not extended_files_exist:
                     files_to_unzip = [os.path.join(out_base, candidate)
@@ -4523,6 +4723,35 @@ def main():
             else:
                 is_assembled = True
                 log_handler.info("Assembling using SPAdes ... skipped.\n")
+        # Flye for ONT
+        elif options.assembler == 'flye':
+            log_handler.info("Assembling using Flye ...")
+            flye_out = spades_output
+            is_assembled = assembly_with_flye(options.spades_kmer, flye_out, other_spd_options, out_base,
+                                              options.prefix, original_fq_files, reads_paired,
+                                              which_flye=options.which_flye, verbose_log=options.verbose_log,
+                                              resume=resume, threads=options.threads, log_handler=log_handler,
+                                              reconstruct_overlap=options.reconstruct_overlap,
+                                              genome_size=options.expected_max_size if hasattr(options, 'expected_max_size') else '200k')
+        # Canu for ONT
+        elif options.assembler == 'canu':
+            log_handler.info("Assembling using Canu ...")
+            canu_out = spades_output
+            is_assembled = assembly_with_canu(options.spades_kmer, canu_out, other_spd_options, out_base,
+                                              options.prefix, original_fq_files, reads_paired,
+                                              which_canu=options.which_canu, verbose_log=options.verbose_log,
+                                              resume=resume, threads=options.threads, log_handler=log_handler,
+                                              reconstruct_overlap=options.reconstruct_overlap,
+                                              genome_size=options.expected_max_size if hasattr(options, 'expected_max_size') else '200k')
+        # Raven for ONT
+        elif options.assembler == 'raven':
+            log_handler.info("Assembling using Raven ...")
+            raven_out = spades_output
+            is_assembled = assembly_with_raven(options.spades_kmer, raven_out, other_spd_options, out_base,
+                                               options.prefix, original_fq_files, reads_paired,
+                                               which_raven=options.which_raven, verbose_log=options.verbose_log,
+                                               resume=resume, threads=options.threads, log_handler=log_handler,
+                                               reconstruct_overlap=options.reconstruct_overlap)
         if options.zip_files:
             files_to_zip = [os.path.join(out_base, candidate)
                             for candidate in os.listdir(out_base) if candidate.endswith(".fq")]

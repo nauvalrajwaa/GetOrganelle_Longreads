@@ -77,6 +77,11 @@ else:
 
 install_dependencies.append("biopython")
 
+try:
+    import pysam
+except ImportError:
+    install_dependencies.append("pysam")
+
 
 PATH_OF_THIS_SCRIPT = os.path.split(os.path.realpath(__file__))[0]
 LIB_NAME = "GetOrganelleLib"
@@ -119,6 +124,7 @@ EXCLUDE_SHARE_SPADES_PATHS = set()
 
 scripts_to_install = ["get_organelle_from_reads.py",
                       "get_organelle_from_assembly.py",
+                      "build_from_graph.py",
                       "Utilities/check_annotations.py",
                       "Utilities/cook_coding_for_blast.py",
                       "Utilities/disentangle_organelle_assembly.py",
