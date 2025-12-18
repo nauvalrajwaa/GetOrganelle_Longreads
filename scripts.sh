@@ -10,9 +10,8 @@ python3 get_organelle_from_reads.py \
   --bowtie2-options "" \
   --minimap2-options "-x map-ont" \
   --which-flye /data/6.PANEL_EXPERTS/wikoaw/miniforge3/envs/getorganelle_longreads/bin/flye \
-  --max-n-words 5E7 \
   --max-n-words inf \
-  --max-extending-len inf \
+  --reduce-reads-for-coverage 300 \
   --disentangle-time-limit 7200 \
   --expected-max-size 150000 \
   --expected-min-size 10000 \

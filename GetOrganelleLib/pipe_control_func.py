@@ -529,9 +529,11 @@ def map_with_minimap2(seed_file, original_fq_files, bowtie_out, resume, threads,
             preset = 'map-ont'
         else:
             avg_len = _estimate_avg_read_len(this_input_fq_data)
-            # consider reads long if average read length > 1000 bases -> use ONT preset
+            # consider reads long if average read length > 1000 bases -> use map-hifi (PacBio HiFi/CCS genomic reads)
+            # This preset is stricter (gap opening/extension penalties) than map-ont
+            # and better suited for error-corrected long reads, mimicking bowtie2's high precision.
             if avg_len and avg_len > 1000:
-                preset = 'map-ont'
+                preset = 'map-hifi'
             else:
                 preset = 'sr'
         this_command = "{} -t {} -a -x {} {} {} > {}".format(minimap2_bin, str(threads), preset, seed_file, " ".join(this_input_fq_data), total_seed_sam[0])
